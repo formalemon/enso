@@ -422,14 +422,21 @@ impl Bar {
         }
     }
 
-    /// Re-read the network and battery. Returns whether either changed.
+    /// What the status island shows of the network and the battery.
+    fn shown(&self) -> (Option<Link>, Option<Charge>) {
+        (self.link, self.charge())
+    }
+
+    /// Re-read the network and battery. Returns whether what the bar shows
+    /// of them changed. A battery's rate and time left move on nearly every
+    /// reading while it runs down, and the bar draws neither: redrawing for
+    /// them would wake the panel from its self refresh every few seconds.
     fn poll(&mut self) -> bool {
-        let (battery, link) = (self.sysfs.battery(), net::link());
-        let changed = battery != self.battery || link != self.link;
-        self.battery = battery;
-        self.link = link;
+        let shown = self.shown();
+        self.battery = self.sysfs.battery();
+        self.link = net::link();
         self.poll_due = Instant::now() + POLL;
-        changed
+        self.shown() != shown
     }
 
     /// Re-read the clock, and note when the minute turns next.
@@ -2263,6 +2270,22 @@ mod tests {
         bar.battery = None;
         frame(&mut bar, later());
         assert!(bar.status.unwrap().w < width);
+    }
+
+    #[test]
+    fn a_new_rate_alone_is_nothing_to_redraw_for() {
+        let mut bar = sample("rose-pine-moon");
+        let shown = bar.shown();
+        let battery = bar.battery.as_mut().unwrap();
+        battery.power_mw = Some(9_800);
+        battery.minutes_left = Some(213);
+        assert_eq!(bar.shown(), shown);
+
+        bar.battery.as_mut().unwrap().percent = 81;
+        assert_ne!(bar.shown(), shown);
+        bar.battery.as_mut().unwrap().percent = 82;
+        bar.link = Some(Link::Wifi { bars: 2 });
+        assert_ne!(bar.shown(), shown);
     }
 
     #[test]
